@@ -33,7 +33,7 @@ class TripAdvisor(discord.Client):
         
         #Pick out desired API data
         header_text = response_json["header_text"]["translation"][0]["text"]
-        routes = set([r["route_id"] for r in response_json["informed_entity"]])
+        routes = sorted(set([int(r["route_id"]) for r in response_json["informed_entity"]]))
         #Default to the main rider alerts page if there isn't a URL provided
         url = response_json.get("url", RIDER_ALERTS_URL)
         url = url.get("translation")[0].get("text") if url != RIDER_ALERTS_URL else url
