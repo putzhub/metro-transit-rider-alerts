@@ -34,7 +34,7 @@ class TripAdvisor(discord.Client):
         RIDER_ALERTS_URL = "https://www.metrotransit.org/rider-alerts"
         
         #Pick out desired API data
-        header_text = response_json["header_text"]["translation"][0]["text"]
+        header_text = response_json["header_text"]["translation"][0]["text"].strip()
         routes = sorted(set([r["route_id"] for r in response_json["informed_entity"]]), key=int)
         #Default to the main rider alerts page if there isn't a URL provided
         url = response_json.get("url", RIDER_ALERTS_URL)
