@@ -13,7 +13,8 @@ CHANNEL_ID_LOCAL_ROUTES = int(os.environ["CHANNEL_ID_LOCAL_ROUTES"])
 MESSAGE_HISTORY_SIZE=70
 
 # See doc: https://svc.metrotransit.org/swagger/index.html
-TRANSIT_API_ENDPOINT = "https://svc.metrotransit.org/alerts/all"
+RIDER_ALERT_ENDPOINT = "https://svc.metrotransit.org/alerts/all"
+NEXTRIP_ROUTES_ENDPOINT = "https://svc.metrotransit.org/nextrip/routes"
 #List of routes in the neighborhood
 NEIGHBORHOOD_ROUTES = [
     #Route IDs go here
@@ -24,7 +25,8 @@ class TripAdvisor(discord.Client):
     def __init__(self, *args, **kwargs):
         '''TripAdvisor pulls in MetroTransit and Minneapolis Snow Emergencies to post.'''
         super().__init__(*args, **kwargs)
-        self.message_history = [] 
+        self.message_history = []
+        self.route_labels = []
 
     # --- MetroTransit check ---
     def create_message(self, response_json, highlight_local=False):
@@ -33,15 +35,21 @@ class TripAdvisor(discord.Client):
         
         #Pick out desired API data
         header_text = response_json["header_text"]["translation"][0]["text"]
-        routes = sorted(set([int(r["route_id"]) for r in response_json["informed_entity"]]))
+        routes = sorted(set([r["route_id"] for r in response_json["informed_entity"]]), key=int)
         #Default to the main rider alerts page if there isn't a URL provided
         url = response_json.get("url", RIDER_ALERTS_URL)
         url = url.get("translation")[0].get("text") if url != RIDER_ALERTS_URL else url
+        #Use route labels for routes like the Blue line
+        for r in self.route_labels:
+            if r["route_id"] in routes and r["route_id"] not in r["route_label"]:
+                i = routes.index(r["route_id"])
+                routes[i] = r["route_label"]
         #Put the message together
         title = f"Routes: {', '.join(routes)}"
         if highlight_local:
             #Point out if it's a route with at least one stop in Uptown or Whittier
             title = f"{title} - [NEIGHBORHOOD ROUTE]"
+        title = f"{title[:250]}..." if len(title) > 250 else title
         #Check if there's an image
         img = response_json.get("image")
         thumbnail = img["localized_image"][0]["url"] if img else None
@@ -96,7 +104,7 @@ class TripAdvisor(discord.Client):
             #last_id = int(self.last_message.embeds[0].footer.text.split(":")[1])
 
         # Call API and pick out the alerts that are new since last post
-        async with self.metro_transit_session.get(TRANSIT_API_ENDPOINT) as response:
+        async with self.metro_transit_session.get(RIDER_ALERT_ENDPOINT) as response:
             response = await response.json()
         response_filter = lambda res: res["last_modified_timestamp"] > last_timestamp 
                             #or int(res["id"]) > last_id
@@ -116,14 +124,11 @@ class TripAdvisor(discord.Client):
                     msg_local_routes = self.create_message(alert)
                     await self.post_update(CHANNEL_ID_LOCAL_ROUTES, msg_local_routes)
 
-    async def __init_async__(self):
-        '''Initialize some instance variables that require async'''
-        self.metro_transit_session = aiohttp.ClientSession()
-        self.message_history = await self.get_message_history(CHANNEL_ID_ALL_ROUTES)
-
     # Discord bot code setup
     async def setup_hook(self) -> None:
+        self.metro_transit_session = aiohttp.ClientSession()
         # start the task to run in the background
+        self.update_routes.start()
         self.check_transit_updates.start()
 
     async def on_ready(self):
@@ -139,12 +144,24 @@ class TripAdvisor(discord.Client):
     async def check_transit_updates(self):
         await self.check_rider_alerts()
         #TODO: await self.check_snow_emergencies()
+    
+    # So we can call the Blue line the Blue line instead of route 900 whatever it is.
+    @tasks.loop(hours=24)
+    async def update_routes(self):
+        async with self.metro_transit_session.get(NEXTRIP_ROUTES_ENDPOINT) as response:
+            self.route_labels = await response.json()
 
+    @update_routes.before_loop
     @check_transit_updates.before_loop
     async def before_my_task(self):
         await self.wait_until_ready()  # wait until the bot logs in
         # Wait until we can actually call self.get_latest_message()
         await self.__init_async__()
+
+    async def __init_async__(self):
+        '''Initialize some instance variables that require async'''
+        if len(self.message_history) == 0:
+            self.message_history = await self.get_message_history(CHANNEL_ID_ALL_ROUTES)
 
     async def post_update(self, channel, msg):
         '''Send a message to the channel'''
