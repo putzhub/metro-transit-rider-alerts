@@ -44,7 +44,7 @@ class TripAdvisor(discord.Client):
             if r["route_id"] in routes and r["route_id"] not in r["route_label"]:
                 i = routes.index(r["route_id"])
                 routes[i] = r["route_label"]
-        #Put the message together
+        #Craft the title
         title = f"Routes: {', '.join(routes)}"
         if highlight_local:
             #Point out if it's a route with at least one stop in Uptown or Whittier
